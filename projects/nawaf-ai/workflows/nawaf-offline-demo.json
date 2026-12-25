@@ -1,0 +1,377 @@
+{
+  "name": "Nawaf | Offline Demo (Simulated AI)",
+  "nodes": [
+    {
+      "id": "baa4d47f-2f88-4628-8bfd-e7eb4c49c673",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "c3e9dd36-67b7-41ec-a848-84ed239dcbe9",
+      "name": "Prepare Demo Scenario",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Choose: qualified, incomplete, human, duplicate, info\nconst scenario = 'qualified';\nconst empty = {name:null,purpose:null,property_type:null,area:null,budget:null,readiness:null,preferred_contact_time:null};\nconst seeded = {...empty,name:'خالد',purpose:'إيجار',property_type:'مستودع',area:'الرياض'};\nconst fixtures = {\n  qualified:{session:seeded,message:'ميزانيتي ٨٠ ألف ريال سنوياً، تواصلوا معي بعد العصر.'},\n  incomplete:{session:empty,message:'أبحث عن مستودع للإيجار في الرياض.'},\n  human:{session:seeded,message:'أبغى أتكلم مع وسيط عقاري مباشرة.'},\n  duplicate:{session:seeded,message:'رسالة مكررة للتجربة.'},\n  info:{session:empty,message:'هل أقدر أستفسر عن طريقة البحث عن عقار؟'}\n};\nif (!fixtures[scenario]) throw new Error('Unknown demo scenario');\nreturn [{json:{scenario,...fixtures[scenario],duplicate:scenario==='duplicate',message_id:'DEMO-001',data_source:'SYNTHETIC_FIXTURE'}}];"
+      }
+    },
+    {
+      "id": "639cc4e6-3aad-45b3-bea4-1aec923df228",
+      "name": "Duplicate Fixture?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        480,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "520a8c54-4190-4aea-8cc3-4fd5ae170030",
+              "leftValue": "={{ $json.duplicate ? 'yes' : 'no' }}",
+              "rightValue": "yes",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "b0b92417-4aa8-4427-9dbb-d81f98f3c9c9",
+      "name": "Duplicate Ignored",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        -220
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const x=$input.first().json;\nreturn [{json:{scenario:x.scenario,source:'SYNTHETIC_FIXTURE',ai_mode:'NOT_CALLED',duplicate_ignored:true,delivery:'PREVIEW_ONLY',lead_saved:false,broker_notification_sent:false,customer_message_sent:false}}];"
+      }
+    },
+    {
+      "id": "302e7295-1fa1-467e-8ff0-5536abf8a3dd",
+      "name": "Model Fixture (SIMULATED)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        100
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const x = $input.first().json;\nconst response = {\n qualified:{intent:'lead',status:'qualified',reply:'تمام يا خالد، سجلت طلبك. الوسيط بيتواصل معك بعد العصر.',collected_data:{...x.session,budget:'80000 SAR/year',preferred_contact_time:'بعد العصر'},is_complete:true},\n incomplete:{intent:'lead',status:'in_progress',reply:'حياك الله! ممكن أعرف اسمك وميزانيتك التقريبية للمستودع؟',collected_data:{...x.session,purpose:'إيجار',property_type:'مستودع',area:'الرياض'},is_complete:false},\n human:{intent:'human',status:'in_progress',reply:'أبشر، يتم تحويل طلبك للوسيط العقاري.',collected_data:x.session,is_complete:false},\n info:{intent:'info',status:'in_progress',reply:'أكيد، نقدر نساعدك في تحديد نوع العقار والمنطقة والميزانية المناسبة.',collected_data:x.session,is_complete:false}\n}[x.scenario];\nif (!response) throw new Error('No simulated response for scenario');\nreturn [{json:{output:[{content:[{text:response}]}]}}];"
+      }
+    },
+    {
+      "id": "1fbb3390-2e4f-45a3-bda4-49ff0016b344",
+      "name": "Validate and Route",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        100
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const input = $input.first().json;\nconst ctx = $('Prepare Demo Scenario').first().json;\nlet result = input.output?.[0]?.content?.find(c => c.text !== undefined)?.text;\nif (typeof result === 'string') result = JSON.parse(result);\nif (!result || typeof result !== 'object' || Array.isArray(result)) throw new Error('Expected structured model JSON');\nif (!['lead','info','human'].includes(result.intent) || !['in_progress','qualified'].includes(result.status) || typeof result.reply !== 'string' || !result.reply.trim() || typeof result.is_complete !== 'boolean' || !result.collected_data || typeof result.collected_data !== 'object' || Array.isArray(result.collected_data)) throw new Error('Invalid response schema');\nconst fields=['name','purpose','property_type','area','budget','readiness','preferred_contact_time'];\nconst data={};\nfor (const key of fields) {\n const value=result.collected_data[key] ?? ctx.session[key] ?? null;\n if (value !== null && typeof value !== 'string') throw new Error('Invalid field: '+key);\n data[key]=value;\n}\nconst required=['name','purpose','property_type','area','budget','preferred_contact_time'];\nconst missing=required.filter(k=>!data[k]?.trim());\nif (data.purpose && !['شراء','إيجار'].includes(data.purpose)) throw new Error('Invalid purpose');\nlet route = result.intent === 'human' ? 'human' : result.intent === 'info' ? 'info' : 'follow_up';\nif (result.intent === 'lead' && result.status === 'qualified' && result.is_complete && missing.length===0) route='qualified';\nreturn [{json:{scenario:ctx.scenario,source:'SYNTHETIC_FIXTURE',ai_mode:\"SIMULATED_AI\",route,model_status:result.status,reply:result.reply,collected_data:data,missing_fields:missing}}];"
+      }
+    },
+    {
+      "id": "c84e8629-b7c1-49cf-b9dd-153c1bb6d6a9",
+      "name": "Lead Routing",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.4,
+      "position": [
+        1200,
+        100
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "e41ae4df-359e-4952-b554-eb08d6448100",
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "qualified",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "qualified"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "e694f18d-eff2-49e6-9f8a-3f3c70a158cf",
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "human",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "human"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "420bc149-5eda-4579-b2ac-7da583dcaaaa",
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "follow_up",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "follow_up"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "e906d89c-b6d8-4f74-89f8-e3e478c0e08c",
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "info",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "info"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "a250abe6-fa53-492a-bf40-172ceffd2543",
+      "name": "Qualified Lead Preview",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1460,
+        -150
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const x = $input.first().json;\nreturn [{json:{...x,action:\"QUALIFIED_LEAD_AND_BROKER_NOTIFICATION_PREVIEW\",delivery:'PREVIEW_ONLY',lead_saved:false,broker_notification_sent:false,customer_message_sent:false}}];"
+      }
+    },
+    {
+      "id": "4d8bb9e1-6b9a-4c2b-874e-199c4656ab09",
+      "name": "Human Handoff Preview",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1460,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const x = $input.first().json;\nreturn [{json:{...x,action:\"BROKER_HANDOFF_PREVIEW\",delivery:'PREVIEW_ONLY',lead_saved:false,broker_notification_sent:false,customer_message_sent:false}}];"
+      }
+    },
+    {
+      "id": "72d738d7-e86f-4be8-a146-8a4c125ccbb3",
+      "name": "Follow-up Preview",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1460,
+        150
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const x = $input.first().json;\nreturn [{json:{...x,action:\"REQUEST_MISSING_INFORMATION\",delivery:'PREVIEW_ONLY',lead_saved:false,broker_notification_sent:false,customer_message_sent:false}}];"
+      }
+    },
+    {
+      "id": "a0d7a2d4-53cd-4713-9906-b21216d9d9bf",
+      "name": "Information Reply Preview",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1460,
+        300
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const x = $input.first().json;\nreturn [{json:{...x,action:\"ANSWER_INFORMATION_REQUEST\",delivery:'PREVIEW_ONLY',lead_saved:false,broker_notification_sent:false,customer_message_sent:false}}];"
+      }
+    }
+  ],
+  "connections": {
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Prepare Demo Scenario",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Demo Scenario": {
+      "main": [
+        [
+          {
+            "node": "Duplicate Fixture?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Duplicate Fixture?": {
+      "main": [
+        [
+          {
+            "node": "Duplicate Ignored",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Model Fixture (SIMULATED)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Model Fixture (SIMULATED)": {
+      "main": [
+        [
+          {
+            "node": "Validate and Route",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate and Route": {
+      "main": [
+        [
+          {
+            "node": "Lead Routing",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lead Routing": {
+      "main": [
+        [
+          {
+            "node": "Qualified Lead Preview",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Human Handoff Preview",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Follow-up Preview",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Information Reply Preview",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "b76682d8-5774-4424-92f3-01138ebfe318",
+  "tags": []
+}
